@@ -1,0 +1,146 @@
+const express = require("express");
+const mongoose = require("mongoose");
+const session = require("express-session");
+const bodyParser = require("body-parser");
+
+const app = express();
+
+mongoose.connect("mongodb://127.0.0.1:27017/ugsocials_single");
+
+app.use(bodyParser.urlencoded({ extended: true }));
+app.use(session({
+    secret: "ugsecret",
+    resave: false,
+    saveUninitialized: true
+}));
+
+// ===== MODELS =====
+const userSchema = new mongoose.Schema({
+    mobile: String,
+    address: String,
+    role: { type: String, default: "user" }
+});
+const productSchema = new mongoose.Schema({
+    name: String,
+    price: Number
+});
+const User = mongoose.model("User", userSchema);
+const Product = mongoose.model("Product", productSchema);
+
+// ===== SAMPLE PRODUCTS AUTO INSERT =====
+async function seedProducts() {
+    const count = await Product.countDocuments();
+    if (count === 0) {
+        await Product.insertMany([
+            { name: "Kids Cycle", price: 4500 },
+            { name: "Remote Car Toy", price: 899 },
+            { name: "Grocery Combo Pack", price: 599 },
+            { name: "Teddy Bear", price: 499 }
+        ]);
+        console.log("Sample Products Added");
+    }
+}
+seedProducts();
+
+// ===== LOGIN PAGE =====
+app.get("/login", (req, res) => {
+    res.send(`
+    <h2>UG Socials Login</h2>
+    <form method="POST">
+    <input name="mobile" placeholder="Enter Mobile Number" required/>
+    <button>Login</button>
+    </form>
+    `);
+});
+
+app.post("/login", async (req, res) => {
+    const { mobile } = req.body;
+    let user = await User.findOne({ mobile });
+    if (!user) {
+        user = await User.create({ mobile });
+    }
+    req.session.user = user;
+    res.redirect("/");
+});
+
+// ===== HOME =====
+app.get("/", async (req, res) => {
+    if (!req.session.user) return res.redirect("/login");
+
+    const products = await Product.find();
+    let productHTML = "";
+
+    products.forEach(p => {
+        productHTML += `
+        <div style="border:1px solid #ccc;padding:15px;margin:10px;border-radius:10px;">
+            <h3>${p.name}</h3>
+            <p>₹ ${p.price}</p>
+            <button onclick="alert('Order Placed!')">Buy Now</button>
+        </div>
+        `;
+    });
+
+    res.send(`
+    <h1>UG Socials Delivery</h1>
+    <a href="/address">Add Address</a> | 
+    <a href="/admin">Admin Panel</a>
+    <div style="display:flex;flex-wrap:wrap;">
+    ${productHTML}
+    </div>
+    `);
+});
+
+// ===== ADDRESS =====
+app.get("/address", (req, res) => {
+    if (!req.session.user) return res.redirect("/login");
+
+    res.send(`
+    <h2>Add Delivery Address</h2>
+    <form method="POST">
+    <textarea name="address" required></textarea>
+    <button>Save Address</button>
+    </form>
+    `);
+});
+
+app.post("/address", async (req, res) => {
+    const user = await User.findById(req.session.user._id);
+    user.address = req.body.address;
+    await user.save();
+    res.redirect("/");
+});
+
+// ===== ADMIN PANEL =====
+app.get("/admin", async (req, res) => {
+    if (!req.session.user || req.session.user.role !== "admin")
+        return res.send("Access Denied");
+
+    const products = await Product.find();
+    let list = "";
+    products.forEach(p => {
+        list += `<li>${p.name} - ₹${p.price}</li>`;
+    });
+
+    res.send(`
+    <h2>Admin Panel</h2>
+    <form method="POST" action="/admin/add">
+    <input name="name" placeholder="Product Name" required/>
+    <input name="price" type="number" placeholder="Price" required/>
+    <button>Add Product</button>
+    </form>
+    <ul>${list}</ul>
+    `);
+});
+
+app.post("/admin/add", async (req, res) => {
+    if (req.session.user.role !== "admin") return res.send("Denied");
+    await Product.create({ name: req.body.name, price: req.body.price });
+    res.redirect("/admin");
+});
+
+// ===== MAKE YOURSELF ADMIN MANUALLY =====
+// MongoDB me apne user ka role "admin" kar do
+
+app.listen(3000, () => {
+    console.log("Running on http://localhost:3000");
+});
